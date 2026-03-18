@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace WxAppUnpacker.Core
+{
+    /// <summary>
+    /// WXML 反编译器 - 简化直接版本
+    /// </summary>
+    public class WxmlDecompiler
+    {
+        private class WxmlElement
+        {
+            public string Tag { get; set; } = "";
+            public Dictionary<string, string?> Attributes { get; set; } = new();
+            public List<WxmlElement> Children { get; set; } = new();
+            public string? WxIf { get; set; }
+            public string? WxFor { get; set; }
+        }
+
+        /// <summary>
+        /// 从 page-frame 反编译 wxml
+        /// </summary>
+        public static async Task<Dictionary<string, string>> DecompileWxml(string pageFramePath, string outputDir)
+        {
+            var result = new Dictionary<string, string>();
+
+            if (!File.Exists(pageFramePath))
+                return result;
+
+            string content = await File.ReadAllTextAsync(pageFramePath);
+            Console.WriteLine($"分析 page-frame 文件 ({content.Length} 字节)...");
+
+            // 1. 提取 x 数组（页面路径）
+            var xValues = ExtractXArray(content);
+            Console.WriteLine($"  Found {xValues.Count} page paths");
+
+            // 2. 提取 e_[x[N]] 映射
+            var eMappings = ExtractEMappings(content);
+            Console.WriteLine($"  Found {eMappings.Count} e_ mappings");
+
+            // 3. 反编译每个页面
+            foreach (var kvp in eMappings)
+            {
+                int xIndex = kvp.Key;
+                string funcName = kvp.Value;
+
+                if (xIndex >= xValues.Count)
+                    continue;
+
+                string pagePath = xValues[xIndex].Replace(".wxml", "").Replace("\\", "/");
+
+                try
+                {
+                    string wxml = DecompileFunction(content, funcName, pagePath);
+                    if (!string.IsNullOrEmpty(wxml))
+                    {
+                        string wxmlPath = Path.Combine(outputDir, $"{pagePath}.wxml");
+                        string? dir = Path.GetDirectoryName(wxmlPath);
+                        if (!string.IsNullOrEmpty(dir))
+                            Directory.CreateDirectory(dir);
+
+                        await File.WriteAllTextAsync(wxmlPath, wxml);
+                        result[pagePath] = wxmlPath;
+                        Console.WriteLine($"✓ Decompile {pagePath}.wxml success!");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"✗ Error: {ex.Message}");
+                }
+            }
+
+            return result;
+        }
+
+        private static List<string> ExtractXArray(string content)
+        {
+            var result = new List<string>();
+            var match = Regex.Match(content, @"var\s+x\s*=\s*\[([\s\S]{0,10000}?)\];");
+            if (match.Success)
+            {
+                var strMatches = Regex.Matches(match.Groups[1].Value, @"'([^']+)'");
+                foreach (Match m in strMatches)
+                {
+                    result.Add(m.Groups[1].Value);
+                }
+            }
+            return result;
+        }
+
+        private static Dictionary<int, string> ExtractEMappings(string content)
+        {
+            var result = new Dictionary<int, string>();
+            var matches = Regex.Matches(content, @"e_\s*\[\s*x\s*\[\s*(\d+)\s*\]\s*\]\s*=\s*\{\s*f\s*:\s*(m\d+)\s*,");
+            foreach (Match m in matches)
+            {
+                result[int.Parse(m.Groups[1].Value)] = m.Groups[2].Value;
+            }
+            return result;
+        }
+
+        private static string DecompileFunction(string content, string funcName, string pagePath)
+        {
+            // 提取函数体
+            var funcMatch = Regex.Match(content, $@"var\s+{funcName}\s*=\s*function\s*\(([^)]*)\)\s*\{{");
+            if (!funcMatch.Success)
+                return "";
+
+            int startPos = funcMatch.Index + funcMatch.Length;
+            
+            // 括号计数法找结束位置
+            int depth = 1;
+            int endPos = -1;
+            for (int i = startPos; i < Math.Min(startPos + 10000, content.Length); i++)
+            {
+                if (content[i] == '{') depth++;
+                else if (content[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        endPos = i;
+                        break;
+                    }
+                }
+            }
+
+            if (endPos <= startPos)
+                return "";
+
+            string funcBody = content.Substring(startPos, endPos - startPos);
+            
+            // 解析并生成 WXML
+            return ParseAndGenerate(funcBody, pagePath);
+        }
+
+        private static string ParseAndGenerate(string funcBody, string pagePath)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("<!-- Generated by WxAppUnpacker -->");
+            sb.AppendLine($"<!-- Page: {pagePath} -->");
+
+            var elements = new Dictionary<string, WxmlElement>();
+            var childrenMap = new Dictionary<string, List<string>>();
+
+            // 1. 解析所有_n 调用
+            foreach (Match m in Regex.Matches(funcBody, @"var\s+(\w+)\s*=\s*_n\s*\(\s*'([^']+)'\s*\)"))
+            {
+                elements[m.Groups[1].Value] = new WxmlElement
+                {
+                    Tag = m.Groups[2].Value,
+                    Attributes = new Dictionary<string, string?>(),
+                    Children = new List<WxmlElement>()
+                };
+            }
+
+            // 2. 解析所有_v 调用
+            foreach (Match m in Regex.Matches(funcBody, @"var\s+(\w+)\s*=\s*_v\s*\(\s*\)"))
+            {
+                elements[m.Groups[1].Value] = new WxmlElement
+                {
+                    Tag = "block",
+                    Attributes = new Dictionary<string, string?>(),
+                    Children = new List<WxmlElement>()
+                };
+            }
+
+            // 3. 解析所有_mz 调用
+            foreach (Match m in Regex.Matches(funcBody, @"var\s+(\w+)\s*=\s*_mz\s*\(\s*z\s*,\s*'([^']+)'\s*,\s*\[([\s\S]*?)\]"))
+            {
+                var elem = new WxmlElement
+                {
+                    Tag = m.Groups[2].Value,
+                    Attributes = ParseMzAttrs(m.Groups[3].Value),
+                    Children = new List<WxmlElement>()
+                };
+                elements[m.Groups[1].Value] = elem;
+            }
+
+            // 4. 解析所有_rz 调用（设置属性）
+            foreach (Match m in Regex.Matches(funcBody, @"_rz\s*\(\s*z\s*,\s*(\w+)\s*,\s*'([^']+)'\s*,\s*(\d+)"))
+            {
+                string varName = m.Groups[1].Value;
+                string attrName = m.Groups[2].Value;
+                // zId 需要从 z 数组获取值，这里简化处理
+                if (elements.ContainsKey(varName))
+                {
+                    elements[varName].Attributes[attrName] = $"{{{{z[{m.Groups[3].Value}]}}}}";
+                }
+            }
+
+            // 5. 解析所有_调用（添加子节点）
+            foreach (Match m in Regex.Matches(funcBody, @"_\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)"))
+            {
+                string parent = m.Groups[1].Value;
+                string child = m.Groups[2].Value;
+
+                if (!childrenMap.ContainsKey(parent))
+                    childrenMap[parent] = new List<string>();
+                childrenMap[parent].Add(child);
+            }
+
+            // 6. 找根节点（return 的变量）
+            var returnMatch = Regex.Match(funcBody, @"return\s+(\w+)");
+            string rootVar = returnMatch.Success ? returnMatch.Groups[1].Value : "";
+
+            // 7. 构建树并生成
+            if (!string.IsNullOrEmpty(rootVar) && elements.ContainsKey(rootVar))
+            {
+                BuildTree(rootVar, elements, childrenMap);
+                
+                foreach (var child in elements[rootVar].Children)
+                {
+                    sb.AppendLine(ElementToWxml(child, 0));
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private static Dictionary<string, string?> ParseMzAttrs(string attrsStr)
+        {
+            var result = new Dictionary<string, string?>();
+            var parts = attrsStr.Split(',');
+            string? currentAttr = null;
+
+            foreach (var part in parts)
+            {
+                string p = part.Trim().Trim('\'', '"');
+                if (int.TryParse(p, out _))
+                {
+                    if (currentAttr != null)
+                    {
+                        result[currentAttr] = $"{{{{z[{p}]}}}}";
+                        currentAttr = null;
+                    }
+                }
+                else if (!string.IsNullOrEmpty(p))
+                {
+                    currentAttr = p;
+                }
+            }
+
+            return result;
+        }
+
+        private static void BuildTree(string varName, Dictionary<string, WxmlElement> elements, Dictionary<string, List<string>> childrenMap)
+        {
+            if (!elements.ContainsKey(varName) || !childrenMap.ContainsKey(varName))
+                return;
+
+            foreach (var childVar in childrenMap[varName])
+            {
+                if (elements.ContainsKey(childVar))
+                {
+                    elements[varName].Children.Add(elements[childVar]);
+                    BuildTree(childVar, elements, childrenMap);
+                }
+            }
+        }
+
+        private static string ElementToWxml(WxmlElement elem, int indent)
+        {
+            var sb = new StringBuilder();
+            string indentStr = new string(' ', indent * 4);
+
+            sb.Append(indentStr);
+            sb.Append($"<{elem.Tag}");
+
+            foreach (var attr in elem.Attributes)
+            {
+                if (!string.IsNullOrEmpty(attr.Key) && attr.Value != null)
+                {
+                    sb.Append($" {attr.Key}=\"{attr.Value}\"");
+                }
+            }
+
+            if (elem.Children.Count == 0)
+            {
+                sb.AppendLine(" />");
+            }
+            else
+            {
+                sb.AppendLine(">");
+                foreach (var child in elem.Children)
+                {
+                    sb.Append(ElementToWxml(child, indent + 1));
+                }
+                sb.Append(indentStr);
+                sb.AppendLine($"</{elem.Tag}>");
+            }
+
+            return sb.ToString();
+        }
+    }
+}

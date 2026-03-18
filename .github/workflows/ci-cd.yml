@@ -1,0 +1,145 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    name: Build and Test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        configuration: [Release]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+
+    - name: Restore dependencies
+      run: dotnet restore
+
+    - name: Build
+      run: dotnet build -c ${{ matrix.configuration }} --no-restore
+
+    - name: Run tests
+      run: dotnet test --no-build --verbosity normal
+
+    - name: Publish artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: WxAppUnpacker-${{ matrix.os }}-${{ matrix.configuration }}
+        path: |
+          ${{ github.workspace }}/WxAppUnpacker/bin/${{ matrix.configuration }}/net8.0/
+        retention-days: 7
+
+  publish:
+    name: Publish Releases
+    runs-on: windows-latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: Publish for Windows x64
+      run: |
+        dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish/win-x64
+      working-directory: WxAppUnpacker
+
+    - name: Publish for Linux x64
+      run: |
+        dotnet publish -c Release -r linux-x64 --self-contained false -p:PublishSingleFile=true -o ./publish/linux-x64
+      working-directory: WxAppUnpacker
+
+    - name: Publish for macOS x64
+      run: |
+        dotnet publish -c Release -r osx-x64 --self-contained false -p:PublishSingleFile=true -o ./publish/osx-x64
+      working-directory: WxAppUnpacker
+
+    - name: Create release archive
+      run: |
+        cd publish
+        Compress-Archive -Path win-x64/* -DestinationPath WxAppUnpacker-win-x64.zip
+        Compress-Archive -Path linux-x64/* -DestinationPath WxAppUnpacker-linux-x64.zip
+        Compress-Archive -Path osx-x64/* -DestinationPath WxAppUnpacker-osx-x64.zip
+      shell: pwsh
+
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          publish/WxAppUnpacker-win-x64.zip
+          publish/WxAppUnpacker-linux-x64.zip
+          publish/WxAppUnpacker-osx-x64.zip
+        body: |
+          ## 更新内容
+          
+          自动发布的版本。
+          
+          ## 下载
+          
+          - Windows x64: WxAppUnpacker-win-x64.zip
+          - Linux x64: WxAppUnpacker-linux-x64.zip
+          - macOS x64: WxAppUnpacker-osx-x64.zip
+          
+          ## 使用说明
+          
+          ```bash
+          # 自动模式
+          WxAppUnpacker.exe auto <input.wxapkg> -o <output_dir> --wxid <wxid>
+          
+          # 仅解密
+          WxAppUnpacker.exe decrypt <input.wxapkg> <output.wxapkg> --wxid <wxid>
+          
+          # 仅解包
+          WxAppUnpacker.exe unpack <input.wxapkg> -o <output_dir>
+          ```
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  code-quality:
+    name: Code Quality Check
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: Restore dependencies
+      run: dotnet restore
+
+    - name: Build
+      run: dotnet build -c Release --no-restore
+
+    - name: Run analyzers
+      run: dotnet build -c Release -p:EnforceCodeStyleInBuild=true
+
+    - name: Check formatting
+      run: |
+        dotnet format --verify-no-changes --verbosity diagnostic || echo "Code formatting issues found"
