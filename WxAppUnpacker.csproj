@@ -6,18 +6,22 @@
     <RootNamespace>WxAppUnpacker</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    
-    <!-- 包信息 -->
     <PackageId>WxAppUnpacker</PackageId>
     <Version>1.0.0</Version>
-    <Authors>Your Name</Authors>
-    <Description>微信小程序 wxapkg 文件解密与解包工具 - 无外部依赖</Description>
-    <RepositoryUrl>https://github.com/yourusername/WxAppUnpacker</RepositoryUrl>
-    
-    <!-- 发布设置 -->
+    <Authors>w33d</Authors>
+    <Description>WeChat Mini Program wxapkg decrypt, unpack, and source reconstruction tool.</Description>
+    <RepositoryUrl>https://github.com/Last-emo-boy/WxAppUnpacker</RepositoryUrl>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Jint" Version="4.6.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
+  </ItemGroup>
 
 </Project>

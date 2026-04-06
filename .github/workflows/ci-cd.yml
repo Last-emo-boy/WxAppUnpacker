@@ -23,7 +23,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: '10.0.x'
 
     - name: Setup Node.js
       uses: actions/setup-node@v4
@@ -44,7 +44,7 @@ jobs:
       with:
         name: WxAppUnpacker-${{ matrix.os }}-${{ matrix.configuration }}
         path: |
-          ${{ github.workspace }}/WxAppUnpacker/bin/${{ matrix.configuration }}/net8.0/
+          ${{ github.workspace }}/bin/${{ matrix.configuration }}/net10.0/
         retention-days: 7
 
   publish:
@@ -60,22 +60,19 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: '10.0.x'
 
     - name: Publish for Windows x64
       run: |
         dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish/win-x64
-      working-directory: WxAppUnpacker
 
     - name: Publish for Linux x64
       run: |
         dotnet publish -c Release -r linux-x64 --self-contained false -p:PublishSingleFile=true -o ./publish/linux-x64
-      working-directory: WxAppUnpacker
 
     - name: Publish for macOS x64
       run: |
         dotnet publish -c Release -r osx-x64 --self-contained false -p:PublishSingleFile=true -o ./publish/osx-x64
-      working-directory: WxAppUnpacker
 
     - name: Create release archive
       run: |

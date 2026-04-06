@@ -172,3 +172,9 @@ appsettings.Development.json
 appsettings.local.json
 *.user
 *.cache
+
+# WxAppUnpacker output / test artifacts
+output/
+output-*/
+debug-output-*/
+*.wxapkg
