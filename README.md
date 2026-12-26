@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square&logo=dotnet" alt=".NET 10">
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License">
+  <img src="https://img.shields.io/badge/license-MITNC--1.0-green?style=flat-square" alt="MITNC-1.0">
   <img src="https://img.shields.io/badge/platform-Windows%20|%20Linux%20|%20macOS-blue?style=flat-square" alt="Cross-platform">
 </p>
 
@@ -215,7 +215,7 @@ dotnet test
 
 ## 许可证
 
-本项目基于 [MIT 许可证](LICENSE) 开源。
+本项目采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE）。
 
 ## 免责声明
 
